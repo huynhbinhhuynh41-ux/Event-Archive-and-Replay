@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# List everything tagged with this project. Expected: 9 stack resources + the stack itself = 10.
+# List everything tagged with this project. Expected: 17 of the 24 stack resources + the stack itself = 18.
 set -euo pipefail
 export AWS_DEFAULT_REGION=us-east-1
 aws sts get-caller-identity --query Account --output text
