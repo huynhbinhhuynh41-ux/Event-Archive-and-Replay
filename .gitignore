@@ -1,0 +1,4 @@
+.env
+*.pem
+.aws/
+last_replay.txt

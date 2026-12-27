@@ -1,0 +1,244 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Event Archive and Replay for Auditing - Phase 1 (week 1-2).
+  Custom EventBridge bus + archive, Firehose -> S3 (JSON lines), Glue/Athena table,
+  Lambda consumer that receives replayed events. Uses LabRole only (AWS Learner Lab).
+
+Parameters:
+  ProjectTag:
+    Type: String
+    Default: event-archive-replay
+  OwnerTag:
+    Type: String
+    Default: 24110167-24110223
+
+Resources:
+  # ---------- Storage ----------
+  EventsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'audit-events-${AWS::AccountId}-${AWS::Region}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      Tags:
+        - {Key: Project, Value: !Ref ProjectTag}
+        - {Key: Owner, Value: !Ref OwnerTag}
+
+  # ---------- Event bus + archive ----------
+  AuditBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: audit-bus
+      Tags:
+        - {Key: Project, Value: !Ref ProjectTag}
+        - {Key: Owner, Value: !Ref OwnerTag}
+
+  AuditArchive:
+    Type: AWS::Events::Archive
+    Properties:
+      ArchiveName: audit-archive
+      SourceArn: !GetAtt AuditBus.Arn
+      # AWS::Events::Archive has no Tags property -> ownership is kept in Description
+      Description: !Sub 'All business events on audit-bus (excluding replayed copies). Project=${ProjectTag}, Owner=${OwnerTag}'
+      RetentionDays: 90
+
+  # ---------- Firehose -> S3 ----------
+  FirehoseLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/kinesisfirehose/audit-events-to-s3
+      RetentionInDays: 7
+      Tags:
+        - {Key: Project, Value: !Ref ProjectTag}
+        - {Key: Owner, Value: !Ref OwnerTag}
+
+  FirehoseLogStream:
+    Type: AWS::Logs::LogStream
+    Properties:
+      LogGroupName: !Ref FirehoseLogGroup
+      LogStreamName: S3Delivery
+
+  EventsFirehose:
+    Type: AWS::KinesisFirehose::DeliveryStream
+    Properties:
+      DeliveryStreamName: audit-events-to-s3
+      DeliveryStreamType: DirectPut
+      ExtendedS3DestinationConfiguration:
+        BucketARN: !GetAtt EventsBucket.Arn
+        RoleARN: !Sub 'arn:aws:iam::${AWS::AccountId}:role/LabRole'
+        Prefix: 'events/dt=!{timestamp:yyyy-MM-dd}/'
+        ErrorOutputPrefix: 'errors/!{firehose:error-output-type}/dt=!{timestamp:yyyy-MM-dd}/'
+        BufferingHints: {IntervalInSeconds: 60, SizeInMBs: 1}
+        CompressionFormat: UNCOMPRESSED
+        ProcessingConfiguration:
+          Enabled: true
+          Processors:
+            - Type: AppendDelimiterToRecord
+              Parameters:
+                - {ParameterName: Delimiter, ParameterValue: '\n'}
+        CloudWatchLoggingOptions:
+          Enabled: true
+          LogGroupName: !Ref FirehoseLogGroup
+          LogStreamName: !Ref FirehoseLogStream
+      Tags:
+        - {Key: Project, Value: !Ref ProjectTag}
+        - {Key: Owner, Value: !Ref OwnerTag}
+
+  # Rule: every original (non-replayed) event on the bus -> Firehose -> S3
+  ArchiveToS3Rule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: audit-all-events-to-firehose
+      EventBusName: !Ref AuditBus
+      EventPattern:
+        source: [{prefix: ''}]
+        replay-name: [{exists: false}]
+      State: ENABLED
+      Targets:
+        - Id: firehose
+          Arn: !GetAtt EventsFirehose.Arn
+          RoleArn: !Sub 'arn:aws:iam::${AWS::AccountId}:role/LabRole'
+      Tags:
+        - {Key: Project, Value: !Ref ProjectTag}
+        - {Key: Owner, Value: !Ref OwnerTag}
+
+  # ---------- Replay consumer ----------
+  ConsumerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/audit-replay-consumer
+      RetentionInDays: 7
+      Tags:
+        - {Key: Project, Value: !Ref ProjectTag}
+        - {Key: Owner, Value: !Ref OwnerTag}
+
+  ReplayConsumer:
+    Type: AWS::Lambda::Function
+    DependsOn: ConsumerLogGroup
+    Properties:
+      FunctionName: audit-replay-consumer
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 10
+      MemorySize: 128
+      Role: !Sub 'arn:aws:iam::${AWS::AccountId}:role/LabRole'
+      Code:
+        ZipFile: |
+          import json
+          def handler(event, context):
+              # A "new service" that is fed from the archive by an EventBridge replay.
+              print(json.dumps({
+                  "replay_name": event.get("replay-name"),
+                  "id": event.get("id"),
+                  "source": event.get("source"),
+                  "detail_type": event.get("detail-type"),
+                  "time": event.get("time"),
+                  "detail": event.get("detail"),
+              }))
+              return {"status": "processed", "id": event.get("id")}
+      Tags:
+        - {Key: Project, Value: !Ref ProjectTag}
+        - {Key: Owner, Value: !Ref OwnerTag}
+
+  # Rule: only replayed events -> new consumer
+  ReplayRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: audit-replayed-events-to-consumer
+      EventBusName: !Ref AuditBus
+      EventPattern:
+        replay-name: [{exists: true}]
+      State: ENABLED
+      Targets:
+        - Id: consumer
+          Arn: !GetAtt ReplayConsumer.Arn
+      Tags:
+        - {Key: Project, Value: !Ref ProjectTag}
+        - {Key: Owner, Value: !Ref OwnerTag}
+
+  ReplayConsumerPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ReplayConsumer
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt ReplayRule.Arn
+
+  # ---------- Athena ----------
+  AuditDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: audit_db
+        # AWS::Glue::Database has no Tags property -> ownership is kept in Parameters
+        Parameters:
+          Project: !Ref ProjectTag
+          Owner: !Ref OwnerTag
+
+  EventsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref AuditDatabase
+      TableInput:
+        Name: events
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          # AWS::Glue::Table has no Tags property -> ownership is kept in Parameters
+          Project: !Ref ProjectTag
+          Owner: !Ref OwnerTag
+          classification: json
+          projection.enabled: 'true'
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: '2026-12-01,NOW'
+          projection.dt.interval: '1'
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub 's3://${EventsBucket}/events/dt=${!dt}/'
+        PartitionKeys:
+          - {Name: dt, Type: string}
+        StorageDescriptor:
+          Location: !Sub 's3://${EventsBucket}/events/'
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              mapping.detail_type: detail-type
+          Columns:
+            - {Name: version, Type: string}
+            - {Name: id, Type: string}
+            - {Name: detail_type, Type: string}
+            - {Name: source, Type: string}
+            - {Name: account, Type: string}
+            - {Name: time, Type: string}
+            - {Name: region, Type: string}
+            - {Name: resources, Type: array<string>}
+            - {Name: detail, Type: string}
+
+  AthenaWorkGroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: audit-wg
+      RecursiveDeleteOption: true
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        ResultConfiguration:
+          OutputLocation: !Sub 's3://${EventsBucket}/athena-results/'
+      Tags:
+        - {Key: Project, Value: !Ref ProjectTag}
+        - {Key: Owner, Value: !Ref OwnerTag}
+
+Outputs:
+  BusName: {Value: !Ref AuditBus}
+  ArchiveArn: {Value: !GetAtt AuditArchive.Arn}
+  BucketName: {Value: !Ref EventsBucket}
+  FirehoseName: {Value: !Ref EventsFirehose}
+  ConsumerFunction: {Value: !Ref ReplayConsumer}

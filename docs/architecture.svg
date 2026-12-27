@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" font-family="DejaVu Sans, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#C2410C"/></marker>
+  </defs>
+  <rect width="1200" height="620" fill="#fff"/>
+  <text x="600" y="36" text-anchor="middle" font-size="22" font-weight="bold" fill="#1F2937">Event Archive and Replay for Auditing — Phase 1 architecture</text>
+  <rect x="190" y="60" width="990" height="540" rx="14" fill="none" stroke="#7C8BA1" stroke-dasharray="8 6" stroke-width="2"/>
+  <text x="206" y="84" font-size="14" fill="#475569">AWS Learner Lab · us-east-1 · IAM: LabRole · Tags: Project / Owner</text>
+
+  <!-- producers -->
+  <rect x="20" y="230" width="150" height="90" rx="10" fill="#F1F5F9" stroke="#64748B" stroke-width="2"/>
+  <text x="95" y="265" text-anchor="middle" font-size="15" font-weight="bold">Producers</text>
+  <text x="95" y="287" text-anchor="middle" font-size="12">orders / payments</text>
+  <text x="95" y="304" text-anchor="middle" font-size="12">(CLI put-events)</text>
+
+  <!-- bus -->
+  <rect x="240" y="220" width="200" height="110" rx="10" fill="#FCE7F3" stroke="#BE185D" stroke-width="2"/>
+  <text x="340" y="258" text-anchor="middle" font-size="15" font-weight="bold">EventBridge</text>
+  <text x="340" y="280" text-anchor="middle" font-size="13">custom bus</text>
+  <text x="340" y="300" text-anchor="middle" font-size="13" font-family="DejaVu Sans Mono">audit-bus</text>
+
+  <!-- archive -->
+  <rect x="240" y="430" width="200" height="100" rx="10" fill="#FCE7F3" stroke="#BE185D" stroke-width="2"/>
+  <text x="340" y="468" text-anchor="middle" font-size="15" font-weight="bold">EventBridge Archive</text>
+  <text x="340" y="490" text-anchor="middle" font-size="13" font-family="DejaVu Sans Mono">audit-archive</text>
+  <text x="340" y="510" text-anchor="middle" font-size="12">retention 90 days</text>
+
+  <!-- firehose -->
+  <rect x="540" y="120" width="190" height="100" rx="10" fill="#EDE9FE" stroke="#6D28D9" stroke-width="2"/>
+  <text x="635" y="158" text-anchor="middle" font-size="15" font-weight="bold">Data Firehose</text>
+  <text x="635" y="180" text-anchor="middle" font-size="12" font-family="DejaVu Sans Mono">audit-events-to-s3</text>
+  <text x="635" y="200" text-anchor="middle" font-size="12">+ newline delimiter</text>
+
+  <!-- s3 -->
+  <rect x="820" y="120" width="170" height="100" rx="10" fill="#DCFCE7" stroke="#15803D" stroke-width="2"/>
+  <text x="905" y="158" text-anchor="middle" font-size="15" font-weight="bold">Amazon S3</text>
+  <text x="905" y="180" text-anchor="middle" font-size="12">events/dt=YYYY-MM-DD/</text>
+  <text x="905" y="200" text-anchor="middle" font-size="12">(JSON lines)</text>
+
+  <!-- athena -->
+  <rect x="1020" y="120" width="140" height="100" rx="10" fill="#E0F2FE" stroke="#0369A1" stroke-width="2"/>
+  <text x="1090" y="155" text-anchor="middle" font-size="15" font-weight="bold">Athena</text>
+  <text x="1090" y="177" text-anchor="middle" font-size="12">Glue table</text>
+  <text x="1090" y="195" text-anchor="middle" font-size="12" font-family="DejaVu Sans Mono">audit_db.events</text>
+
+  <!-- lambda -->
+  <rect x="620" y="420" width="220" height="110" rx="10" fill="#FFEDD5" stroke="#C2410C" stroke-width="2"/>
+  <text x="730" y="458" text-anchor="middle" font-size="15" font-weight="bold">Lambda (new service)</text>
+  <text x="730" y="480" text-anchor="middle" font-size="12" font-family="DejaVu Sans Mono">audit-replay-consumer</text>
+  <text x="730" y="500" text-anchor="middle" font-size="12">receives replayed events</text>
+
+  <!-- cloudwatch -->
+  <rect x="920" y="430" width="200" height="90" rx="10" fill="#F1F5F9" stroke="#64748B" stroke-width="2"/>
+  <text x="1020" y="468" text-anchor="middle" font-size="15" font-weight="bold">CloudWatch Logs</text>
+  <text x="1020" y="490" text-anchor="middle" font-size="12">Lambda + Firehose logs</text>
+
+  <!-- arrows -->
+  <line x1="170" y1="275" x2="236" y2="275" stroke="#333" stroke-width="2.5" marker-end="url(#a)"/>
+  <text x="203" y="265" text-anchor="middle" font-size="11">1</text>
+  <path d="M440,250 C490,250 490,170 536,170" fill="none" stroke="#333" stroke-width="2.5" marker-end="url(#a)"/>
+  <text x="450" y="128" font-size="11">2 rule: all original events</text>
+  <line x1="730" y1="170" x2="816" y2="170" stroke="#333" stroke-width="2.5" marker-end="url(#a)"/>
+  <line x1="990" y1="170" x2="1016" y2="170" stroke="#333" stroke-width="2.5" marker-end="url(#a)"/>
+  <text x="1003" y="240" text-anchor="middle" font-size="11">3 SQL audit</text>
+  <line x1="320" y1="330" x2="320" y2="426" stroke="#333" stroke-width="2.5" marker-end="url(#a)"/>
+  <text x="200" y="385" font-size="11">archive all events</text>
+  <path d="M360,430 L360,334" fill="none" stroke="#C2410C" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#b)"/>
+  <text x="370" y="385" font-size="11" fill="#C2410C">4 StartReplay (time range)</text>
+  <path d="M440,300 C540,300 560,470 616,470" fill="none" stroke="#C2410C" stroke-width="2.5" marker-end="url(#b)"/>
+  <text x="500" y="360" font-size="11" fill="#C2410C">5 rule: replay-name exists</text>
+  <line x1="840" y1="475" x2="916" y2="475" stroke="#333" stroke-width="2.5" marker-end="url(#a)"/>
+</svg>
